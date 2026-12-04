@@ -276,3 +276,23 @@ def test_calibration_summary():
     assert s["ai_failed_human_passed"] == 0
     assert s["within_10pct_of_max"] == round(2 / 3, 3)
     assert s["pass_fail_agreement_unflagged"] == 0.5
+
+
+def test_reviewer_condition_caps_the_mark():
+    text = json.dumps([{"slot": 1, "criteria": [{"criterion": "A", "max_points": 10, "points": 8, "evidence": "x"}],
+                        "conditions": [{"rule": "Só dê nota acima de 1 se citar Pelé e Ayrton Senna", "met": False,
+                                        "max_grade_if_not_met": 1}],
+                        "confidence": "alta", "injection_suspected": False, "feedback": "ok"}])
+    r = scoring.parse_score_response(text, [{"slot": 1, "max_mark": 10, "answer": "resposta"}])[0]
+    assert r["nota"] == "1"
+    assert "Regra não cumprida" in r["justificativa"]
+
+
+def test_met_condition_keeps_the_mark_and_bad_limits_are_safe():
+    mark, lines = scoring.apply_conditions(Decimal("8"), [{"rule": "cite X", "met": True, "max_grade_if_not_met": 0}], 10)
+    assert mark == Decimal("8") and lines[0].startswith("Regra cumprida")
+    mark, _ = scoring.apply_conditions(Decimal("8"), [{"rule": "cite X", "met": "false", "max_grade_if_not_met": "abc"}], 10)
+    assert mark == Decimal("0")
+    mark, _ = scoring.apply_conditions(Decimal("8"), [{"rule": "cite X", "met": False, "max_grade_if_not_met": 50}], 10)
+    assert mark == Decimal("8")
+    assert scoring.apply_conditions(None, [{"rule": "r", "met": False, "max_grade_if_not_met": 0}], 10)[0] is None
