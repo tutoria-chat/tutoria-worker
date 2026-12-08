@@ -62,3 +62,8 @@ CREATE TABLE IF NOT EXISTS "WorkerJobs" (
 );
 CREATE INDEX IF NOT EXISTS "IX_WorkerJobs_Waiting" ON "WorkerJobs" ("AvailableAt") WHERE "State" IN ('queued', 'processing');
 CREATE INDEX IF NOT EXISTS "IX_WorkerJobs_Finished" ON "WorkerJobs" ("FinishedAt") WHERE "FinishedAt" IS NOT NULL;
+
+-- AddChatHistoryTokenSplit
+ALTER TABLE "ChatHistory" ADD COLUMN IF NOT EXISTS "InputTokens" integer;
+ALTER TABLE "ChatHistory" ADD COLUMN IF NOT EXISTS "OutputTokens" integer;
+ALTER TABLE "ChatHistory" ADD COLUMN IF NOT EXISTS "CachedTokens" integer;

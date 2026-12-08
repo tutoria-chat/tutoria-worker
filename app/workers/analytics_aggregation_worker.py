@@ -15,6 +15,29 @@ from app.workers.scheduling import seconds_until_next_run
 
 logger = logging.getLogger(__name__)
 
+# Cached prompt tokens cost about a tenth of the input price (OpenAI, Anthropic).
+CACHED_INPUT_PRICE_RATIO = Decimal('0.10')
+
+
+def message_cost(msg: dict, ai_model) -> Decimal:
+    """US$ of one chat message. Same rule as TutoriaApi AnalyticsService.CalculateMessageCost:
+    the real input/output/cached split when saved (since 2026-12-08), else the old
+    25/75 estimate on the total."""
+    if ai_model is None:
+        return Decimal('0')
+    in_price = (ai_model.input_cost_per_1m or Decimal('0')) / Decimal('1000000')
+    out_price = (ai_model.output_cost_per_1m or Decimal('0')) / Decimal('1000000')
+    if msg.get('inputTokens') is not None or msg.get('outputTokens') is not None:
+        prompt = max(int(msg.get('inputTokens') or 0), 0)
+        cached = min(max(int(msg.get('cachedTokens') or 0), 0), prompt)
+        output = max(int(msg.get('outputTokens') or 0), 0)
+        return ((prompt - cached) * in_price + cached * in_price * CACHED_INPUT_PRICE_RATIO
+                + output * out_price)
+    tokens = int(msg.get('tokenCount') or 0)
+    if tokens <= 0:
+        return Decimal('0')
+    return int(tokens * INPUT_TOKEN_RATIO) * in_price + int(tokens * OUTPUT_TOKEN_RATIO) * out_price
+
 AGGREGATION_HOUR = 2
 AGGREGATION_MINUTE = 30
 
@@ -45,7 +68,11 @@ async def aggregate_daily_analytics():
             return
 
         # Load AI model costs for cost calculation
-        ai_models = {m.model_name: m for m in db.query(AIModel).filter(AIModel.is_active == True).all()}
+        # Every model, retired ones too (their messages still cost); names compared case-insensitively.
+        ai_models = {}
+        for m in sorted(db.query(AIModel).all(), key=lambda m: bool(m.is_active)):
+            if m.model_name:
+                ai_models[m.model_name.strip().lower()] = m
 
         aggregated = 0
         for module in modules:
@@ -78,15 +105,7 @@ async def aggregate_daily_analytics():
                     provider_counts[provider] += 1
                     model_counts[model] += 1
 
-                    # Calculate cost from AI model pricing
-                    if tokens > 0 and model in ai_models:
-                        ai_model = ai_models[model]
-                        input_cost = ai_model.input_cost_per_1m or Decimal('0')
-                        output_cost = ai_model.output_cost_per_1m or Decimal('0')
-                        input_tokens = int(tokens * INPUT_TOKEN_RATIO)
-                        output_tokens = int(tokens * OUTPUT_TOKEN_RATIO)
-                        total_cost += (Decimal(input_tokens) * input_cost / Decimal('1000000'))
-                        total_cost += (Decimal(output_tokens) * output_cost / Decimal('1000000'))
+                    total_cost += message_cost(msg, ai_models.get((model or '').strip().lower()))
 
                 top_provider = provider_counts.most_common(1)[0][0] if provider_counts else None
                 top_model = model_counts.most_common(1)[0][0] if model_counts else None
