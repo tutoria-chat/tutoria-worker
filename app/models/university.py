@@ -1,4 +1,4 @@
-from sqlalchemy import Column, String, Text, Integer, Boolean, ForeignKey, CheckConstraint
+from sqlalchemy import Column, String, Text, Integer, Boolean, DateTime, ForeignKey, CheckConstraint
 from sqlalchemy.orm import relationship
 from .base import BaseModel
 
@@ -22,9 +22,11 @@ class University(BaseModel):
     max_courses = Column("MaxCourses", Integer, nullable=True)
     max_modules = Column("MaxModules", Integer, nullable=True)
     max_students = Column("MaxStudents", Integer, nullable=True)
-    # Grading assistant mode (owned by TutoriaApi): score is only valid for corporate.
+    # Grading assistant mode (owned by TutoriaApi): score is valid for corporate, and for an
+    # education institution only once a super admin recorded its safeguards attestation.
     institution_type = Column("InstitutionType", String(20), nullable=False, default="university")
     grading_mode = Column("GradingMode", String(20), nullable=False, default="feedback")
+    score_attested_at = Column("ScoreAttestedAt", DateTime(timezone=True), nullable=True)
 
     __table_args__ = (
         CheckConstraint("SubscriptionTier BETWEEN 1 AND 3", name="CK_Universities_SubscriptionTier"),

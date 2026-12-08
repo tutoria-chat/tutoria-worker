@@ -3,13 +3,14 @@ Correction-assistant service — AI-powered batch feedback on written answers.
 
 Two modes, chosen per job (GradingJob.GradingMode, snapshotted by TutoriaApi):
 
-  feedback (default, and the ONLY mode for MEC/CNE institutions) — formative
-      feedback drafts only. The AI never assigns or suggests a grade (CNE
-      Guidelines for AI in Education): the CSV has NO grade column at all; the
+  feedback (default for every institution) — formative feedback drafts only. The
+      AI never assigns or suggests a grade: the CSV has NO grade column at all; the
       teacher assigns the grade in Moodle.
-  score (corporate training only, see grading_scoring.py) — the AI also maps each
+  score (corporate training, or an education institution whose safeguards
+      attestation was recorded — see grading_scoring.py) — the AI also maps each
       answer to rubric criteria; this code adds the points into a suggested grade,
-      with confidence, review reasons and per-criterion evidence. A person confirms.
+      with confidence, review reasons and per-criterion evidence. A person confirms
+      (for an education institution the professor reads every answer and decides).
       Re-checked against the university at processing time.
 
 Input  : JSON file uploaded to S3 (Moodle-compatible format)
@@ -557,10 +558,15 @@ class GradingService:
         logger.info("Course context: %d chars", len(course_context))
 
         # 3. Which mode? Score only when the job AND the university (re-read now)
-        #    both allow it — a university under MEC/CNE always gets feedback only.
+        #    both allow it — an education institution needs a recorded attestation.
+        #    _score_mode_allowed also records the institution type (prompt wording).
+        self._institution_type = None
         score_mode = self._score_mode_allowed(job, course_id)
         self._models_used = set()
-        job.prompt_version = scoring.SCORE_PROMPT_VERSION if score_mode else scoring.FEEDBACK_PROMPT_VERSION
+        job.prompt_version = (
+            scoring.score_prompt_version(self._institution_type) if score_mode
+            else scoring.FEEDBACK_PROMPT_VERSION
+        )
         self.db.commit()
         logger.info("Grading job %s mode: %s", job.id, "score" if score_mode else "feedback")
 
@@ -637,7 +643,7 @@ class GradingService:
         logger.info(
             "✅ Grading job %s completed — %d submissions, %d CSV rows (%s, prompt %s, model %s)",
             job.id, processed, len(csv_rows),
-            "suggested grades for human confirmation — corporate score mode" if score_mode
+            f"suggested grades for human confirmation — score mode ({self._institution_type})" if score_mode
             else "formative feedback only, no grade produced by the AI",
             job.prompt_version, job.model_used,
         )
@@ -653,8 +659,11 @@ class GradingService:
             if course else None
         )
         allowed = university is not None and scoring.score_mode_allowed(
-            job.grading_mode, university.institution_type, university.grading_mode
+            job.grading_mode, university.institution_type, university.grading_mode,
+            getattr(university, "score_attested_at", None),
         )
+        if allowed:
+            self._institution_type = university.institution_type
         if not allowed:
             logger.warning(
                 "Grading job %s asked for score mode but the university no longer allows it — "
@@ -859,7 +868,7 @@ class GradingService:
     async def _score_student(
         self, questions: list[dict], course_context: str, grading_criteria: Optional[str] = None
     ) -> list[dict]:
-        """Score mode (corporate only): rubric points per criterion → suggested grade."""
+        """Score mode: rubric points per criterion → suggested grade (prompt per institution type)."""
         all_images: list[str] = []
         for q in questions:
             all_images.extend(q.get("images") or [])
@@ -867,7 +876,8 @@ class GradingService:
             questions, course_context, grading_criteria, len(all_images)
         )
         response_text, model_label = await _call_ai_with_model(
-            scoring.SCORE_SYSTEM_PROMPT, user_prompt, self.db, images=all_images or None
+            scoring.score_system_prompt(getattr(self, "_institution_type", None)), user_prompt, self.db,
+            images=all_images or None
         )
         self._note_model(model_label)
         return scoring.parse_score_response(response_text, questions)
@@ -893,8 +903,8 @@ def _build_csv(rows: list[dict], score_mode: bool = False) -> bytes:
     Serialize rows to UTF-8-with-BOM CSV bytes.
 
     Feedback mode has NO grade column — the AI never suggests a grade (CNE
-    Guidelines); the teacher assigns it in Moodle. Only score mode (corporate
-    training) adds nota/confianca/revisar/justificativa. Consumers read columns
+    Guidelines); the teacher assigns it in Moodle. Only score mode (corporate, or an
+    attested education institution) adds nota/confianca/revisar/justificativa. Consumers read columns
     by header name, so the extra columns are safe.
 
     - UTF-8 BOM (﻿) ensures Excel on Windows (Portuguese locale) opens correctly.

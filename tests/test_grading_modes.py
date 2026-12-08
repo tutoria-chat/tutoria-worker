@@ -1,6 +1,7 @@
 """
-Grading modes: feedback (never a grade — the only mode for MEC/CNE institutions)
-and score (corporate training only; suggested grades a person confirms).
+Grading modes: feedback (never a grade — the default for every institution)
+and score (corporate training, or an education institution with a recorded
+safeguards attestation; suggested grades a person confirms).
 
 Run: python -m pytest tests/
 """
@@ -8,6 +9,7 @@ import asyncio
 import csv
 import io
 import json
+from datetime import datetime, timezone
 from decimal import Decimal
 from types import SimpleNamespace
 
@@ -19,15 +21,27 @@ from app.services import grading_service as gs
 
 # ── which mode runs ──────────────────────────────────────────────────────────
 
-@pytest.mark.parametrize("job,itype,umode,expected", [
-    ("score", "corporate", "score", True),
-    ("score", "university", "score", False),      # never for a MEC institution
-    ("score", "corporate", "feedback", False),    # switched off after the job was created
-    ("feedback", "corporate", "score", False),    # e.g. legacy shared key
-    (None, None, None, False),
+ATTESTED = datetime(2026, 12, 7, tzinfo=timezone.utc)
+
+
+@pytest.mark.parametrize("job,itype,umode,attested,expected", [
+    ("score", "corporate", "score", None, True),        # corporate: no attestation needed
+    ("score", "corporate", "score", ATTESTED, True),
+    ("score", "university", "score", None, False),      # MEC institution without attestation
+    ("score", "university", "score", ATTESTED, True),   # attested MEC institution
+    ("score", "university", "feedback", ATTESTED, False),
+    ("feedback", "university", "score", ATTESTED, False),
+    ("score", "corporate", "feedback", None, False),    # switched off after the job was created
+    ("feedback", "corporate", "score", None, False),    # e.g. legacy shared key
+    (None, None, None, None, False),
 ])
-def test_score_mode_allowed(job, itype, umode, expected):
-    assert scoring.score_mode_allowed(job, itype, umode) is expected
+def test_score_mode_allowed(job, itype, umode, attested, expected):
+    assert scoring.score_mode_allowed(job, itype, umode, attested) is expected
+
+
+def test_score_mode_allowed_defaults_to_unattested():
+    assert scoring.score_mode_allowed("score", "university", "score") is False
+    assert scoring.score_mode_allowed("score", "corporate", "score") is True
 
 
 # ── grade computation ────────────────────────────────────────────────────────
@@ -155,6 +169,37 @@ def test_score_prompt_marks_answers_as_untrusted_and_includes_rubric():
     assert "SECURITY" in scoring.SCORE_SYSTEM_PROMPT
 
 
+def test_score_system_prompt_corporate_wording_unchanged():
+    p = scoring.score_system_prompt("corporate")
+    assert p is scoring.SCORE_SYSTEM_PROMPT
+    assert p.startswith(
+        "You are a rubric-based assessment assistant for a company's INTERNAL corporate training "
+        "(outside any school system). A human reviewer confirms every grade you suggest. "
+    )
+    assert "feedback for the employee" in p
+    assert scoring.score_prompt_version("corporate") == scoring.SCORE_PROMPT_VERSION
+
+
+@pytest.mark.parametrize("itype", ["university", "school", None])
+def test_score_system_prompt_education_wording(itype):
+    p = scoring.score_system_prompt(itype)
+    assert "a professor reads every whole answer and decides every grade; you only prepare a suggestion" \
+        in p.lower()
+    assert "corporate" not in p.lower() and "employee" not in p
+    assert "feedback for the student" in p
+    assert scoring.score_prompt_version(itype) == scoring.SCORE_EDU_PROMPT_VERSION
+
+
+def test_score_system_prompts_share_everything_but_intro_and_learner():
+    corp = scoring.score_system_prompt("corporate")
+    edu = scoring.score_system_prompt("university")
+    body = corp[corp.index("For each answer:"):]
+    assert edu[edu.index("For each answer:"):] == body.replace("for the employee", "for the student")
+    for marker in ("SECURITY", "UNTRUSTED", "injection_suspected", "conditions", "evidence",
+                   "SAME LANGUAGE as the question", "Return ONLY valid JSON"):
+        assert marker in edu
+
+
 # ── CSV per mode ─────────────────────────────────────────────────────────────
 
 def _header(csv_bytes):
@@ -242,16 +287,40 @@ class _DB:
         return _Query(self._course if model.__name__ == "Course" else self._university)
 
 
-@pytest.mark.parametrize("itype,umode,expected", [
-    ("corporate", "score", True),
-    ("university", "feedback", False),
-    ("corporate", "feedback", False),
+@pytest.mark.parametrize("itype,umode,attested,expected", [
+    ("corporate", "score", None, True),
+    ("university", "score", None, False),       # MEC institution, not attested
+    ("university", "score", ATTESTED, True),    # attested MEC institution
+    ("university", "feedback", ATTESTED, False),
+    ("corporate", "feedback", None, False),
 ])
-def test_score_mode_rechecks_university(itype, umode, expected):
+def test_score_mode_rechecks_university(itype, umode, attested, expected):
     svc = gs.GradingService(db=_DB(SimpleNamespace(university_id=1),
-                                   SimpleNamespace(institution_type=itype, grading_mode=umode)))
+                                   SimpleNamespace(institution_type=itype, grading_mode=umode,
+                                                   score_attested_at=attested)))
+    svc._institution_type = None
     job = SimpleNamespace(id=1, grading_mode="score")
     assert svc._score_mode_allowed(job, course_id=5) is expected
+    assert svc._institution_type == (itype if expected else None)
+
+
+@pytest.mark.parametrize("itype,expected_intro", [
+    ("corporate", "INTERNAL corporate training"),
+    ("university", "A professor reads every whole answer"),
+])
+def test_score_student_uses_prompt_for_institution(monkeypatch, itype, expected_intro):
+    seen = {}
+
+    async def fake_call(system_prompt, user_prompt, db, images=None):
+        seen["system"] = system_prompt
+        return json.dumps([{"slot": 1, "confidence": "alta", "feedback": "ok",
+                            "criteria": [{"criterion": "A", "max_points": 1, "points": 1}]}]), "m"
+
+    monkeypatch.setattr(gs, "_call_ai_with_model", fake_call)
+    svc = gs.GradingService(db=None)
+    svc._institution_type = itype
+    asyncio.run(svc._score_student(QUESTIONS[:1], "", None))
+    assert expected_intro in seen["system"]
 
 
 def test_feedback_job_never_queries_university():
