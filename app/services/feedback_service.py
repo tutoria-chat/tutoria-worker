@@ -18,6 +18,7 @@ from typing import List, Optional
 
 from sqlalchemy.orm import Session, joinedload
 
+from tutoria_shared.utils.assistant_instructions import effective_module_instructions
 from app.core.config import settings
 from app.models import Assignment, AssignmentSubmission, Module
 from app.services.blob_storage import get_blob_storage
@@ -104,7 +105,8 @@ Be constructive and specific. Do NOT assign a numerical grade.
 
     # The student's opted-in answer style goes last (after the long assignment
     # context) so it isn't lost in the middle. Never persisted.
-    parts = [p for p in [language_instruction, module.system_prompt, assignment_context, learning_block] if p]
+    instructions = effective_module_instructions(module, fallback=module.system_prompt)
+    parts = [p for p in [language_instruction, instructions, assignment_context, learning_block] if p]
     return "\n\n".join(parts)
 
 

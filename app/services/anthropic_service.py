@@ -5,6 +5,7 @@ from pathlib import Path
 from anthropic import Anthropic, AsyncAnthropic
 from sqlalchemy.orm import Session
 
+from tutoria_shared.utils.assistant_instructions import effective_module_instructions
 from app.core.config import settings
 from app.models import Module, File
 from app.services.blob_storage import get_blob_storage
@@ -249,7 +250,9 @@ class AnthropicService:
                 document_blocks = await self._get_or_upload_module_files()
 
             # Build instructions with module's system prompt
-            system_prompt = self.module.system_prompt or "Você é um assistente educacional útil e interativo."
+            system_prompt = effective_module_instructions(
+                self.module, fallback=self.module.system_prompt or "Você é um assistente educacional útil e interativo."
+            )
             tutor_language = self.module.tutor_language or "pt-br"
 
             language_instructions = {
@@ -377,7 +380,9 @@ IMPORTANTE: O contexto do curso e materiais didáticos serão fornecidos junto c
 
             # Use passed system prompt (includes document context from widget.py)
             if not system_prompt:
-                system_prompt = self.module.system_prompt or "Você é um assistente educacional útil e interativo."
+                system_prompt = effective_module_instructions(
+                self.module, fallback=self.module.system_prompt or "Você é um assistente educacional útil e interativo."
+            )
 
             tutor_language = self.module.tutor_language or "pt-br"
 
@@ -498,7 +503,9 @@ INSTRUCCIONES IMPORTANTES:
 
             # Enhance system prompt with module settings
             if not system_prompt:
-                system_prompt = self.module.system_prompt or "Você é um assistente educacional útil e interativo."
+                system_prompt = effective_module_instructions(
+                self.module, fallback=self.module.system_prompt or "Você é um assistente educacional útil e interativo."
+            )
 
             # Determine language from module settings
             tutor_language = self.module.tutor_language or "pt-br"

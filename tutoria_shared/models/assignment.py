@@ -9,6 +9,9 @@ class Assignment(BaseModel):
     # Assignments belong to the whole course — every student in the course sees the
     # same list no matter which module they entered the widget from.
     course_id = Column("CourseId", Integer, ForeignKey("Courses.Id"), nullable=False)
+    # Optional placement in one module of the course outline (TutoriaApi AddCourseOutline).
+    # Placement only: the course stays the owner and every student still sees the task.
+    module_id = Column("ModuleId", Integer, ForeignKey("Modules.Id", ondelete="SET NULL"), nullable=True)
     title = Column("Title", String(255), nullable=False)
     description = Column("Description", Text)
     due_date = Column("DueDate", DateTime(timezone=True), nullable=False)

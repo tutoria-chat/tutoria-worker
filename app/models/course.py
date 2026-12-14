@@ -13,6 +13,9 @@ class Course(BaseModel):
     university_id = Column(
         "UniversityId", Integer, ForeignKey("Universities.Id"), nullable=False
     )
+    # Course-wide assistant instructions (TutoriaApi AddCourseOutline). A module without its own
+    # SystemPrompt uses these: tutoria_shared.utils.assistant_instructions.
+    assistant_instructions = Column("AssistantInstructions", Text, nullable=True)
 
     university = relationship("University", back_populates="courses")
     modules = relationship(

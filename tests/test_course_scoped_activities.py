@@ -62,7 +62,9 @@ def world(db_factory):
 
 def test_schema_contract_is_course_scoped():
     assert "CourseId" in QuizUploadJob.__table__.c and "ModuleId" not in QuizUploadJob.__table__.c
-    assert "CourseId" in Assignment.__table__.c and "ModuleId" not in Assignment.__table__.c
+    # The course owns the task; ModuleId (TutoriaApi AddCourseOutline) is only an optional placement in the outline.
+    assert Assignment.__table__.c.CourseId.nullable is False
+    assert Assignment.__table__.c.ModuleId.nullable is True
     assert Quiz.__table__.c.CourseId.nullable is False
     assert Quiz.__table__.c.ModuleId.nullable is True
 

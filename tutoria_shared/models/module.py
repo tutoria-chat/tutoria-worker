@@ -21,6 +21,8 @@ class Module(BaseModel):
     ai_model_id = Column("AIModelId", Integer, ForeignKey("AIModels.Id"), nullable=True)
     course_type = Column("CourseType", String(50), nullable=True)
     is_active = Column("IsActive", Boolean, default=True, nullable=False)
+    # Order in the course outline (TutoriaApi migration AddCourseOutline). Read-only here.
+    position = Column("Position", Integer, default=0, nullable=False)
 
     __table_args__ = (
         CheckConstraint("Semester BETWEEN 1 AND 8", name="CK_Modules_Semester"),
