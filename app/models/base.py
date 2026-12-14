@@ -1,14 +1,7 @@
-from sqlalchemy import Column, Integer, DateTime, func
-from sqlalchemy.ext.declarative import declarative_base
+"""Moved to tutoria_shared.models.base (tutoria_shared: canonical in tutoria-api, copied into tutoria-worker
+by tutoria-api/scripts/sync_shared.py). This name is an alias of that module."""
+import sys
 
-Base = declarative_base()  # type: ignore
+from tutoria_shared.models import base as _shared
 
-
-class BaseModel(Base):  # type: ignore
-    __abstract__ = True
-
-    id = Column("Id", Integer, primary_key=True, index=True, autoincrement=True)
-    created_at = Column(
-        "CreatedAt", DateTime(timezone=True), server_default=func.now(), nullable=False
-    )
-    updated_at = Column("UpdatedAt", DateTime(timezone=True), onupdate=func.now())
+sys.modules[__name__] = _shared

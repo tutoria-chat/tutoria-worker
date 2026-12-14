@@ -117,6 +117,18 @@ tutoria-api        ──reads Quiz, File.extracted_text────────
 
 ---
 
+## Shared code and schema (do not edit here)
+
+- `tutoria_shared/` is a copy of tutoria-api's canonical package (models, stores, utils, config
+  source, guards, ...). Edit it in tutoria-api and run `python scripts/sync_shared.py` there;
+  `tests/test_shared_package.py` fails if this copy differs from `tutoria_shared/MANIFEST.json`.
+  `app/models/user.py` and the other moved modules are alias shims, so `app.*` imports keep working.
+- `schema/ef_schema.json` is exported from TutoriaApi's EF migrations by tutoria-api
+  `scripts/export_ef_schema.py`; `tests/test_ef_schema_drift.py` fails on any SQLAlchemy table or
+  column TutoriaApi does not have.
+
+---
+
 ## Deployment
 
 Recommended: **Azure Container App** with:

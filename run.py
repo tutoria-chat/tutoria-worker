@@ -27,7 +27,7 @@ def run_dev():
         host="0.0.0.0",
         port=8001,          # default 8001 so it doesn't clash with tutoria-api on 8000
         reload=True,
-        reload_dirs=["app"],
+        reload_dirs=["app", "tutoria_shared"],
         log_level="debug",
         access_log=True,
         use_colors=True,
