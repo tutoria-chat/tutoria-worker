@@ -181,8 +181,9 @@ jobs:
           task-role-arn: ${{ needs.targets.outputs.ecs_task }}
           container-port: 8001
           health-check-path: /health
-          cpu: 512
-          memory: 1024
+          # Dev: smallest Fargate size (uses ~200 MB and ~0% CPU; 2026-12-17).
+          cpu: 256
+          memory: 512
           min-task-count: 1
           max-task-count: 1
           auto-scaling-metric: AVERAGE_CPU
