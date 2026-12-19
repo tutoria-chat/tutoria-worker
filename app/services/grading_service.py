@@ -53,6 +53,13 @@ logger = logging.getLogger(__name__)
 # Maximum course context characters sent to the AI (prevents context window overflow)
 MAX_CONTEXT_CHARS = 25_000
 
+# Pricing v3: TutoriaApi marks answers beyond the first 10 open answers of a test.
+QUESTION_LIMIT = "question_limit"
+QUESTION_LIMIT_NOTE = (
+    "Não analisada: a Tutoria analisa até 10 questões discursivas por prova "
+    "(as 10 primeiras encontradas). Corrija esta questão sem a sugestão."
+)
+
 
 # ---------------------------------------------------------------------------
 # HTML stripper + base64 image extractor
@@ -539,6 +546,9 @@ class GradingService:
             job.processed_at = datetime.now(timezone.utc)
             job.updated_at = datetime.now(timezone.utc)
             self.db.commit()
+            # Nothing was delivered: the job's corrections go back (pricing v3).
+            from app.services.correction_refund import give_back
+            give_back(self.db, job_id)
 
     async def _run(self, job: GradingJob, course_id: int) -> None:
         # 1. Download + parse input JSON
@@ -574,6 +584,7 @@ class GradingService:
         grading_criteria: Optional[str] = getattr(job, "grading_criteria", None)
         csv_rows: list[dict] = []
         processed = 0
+        failed_tests: list[str] = []
 
         for submission in submissions:
             try:
@@ -589,6 +600,8 @@ class GradingService:
                     exc,
                     exc_info=True,
                 )
+                from app.services.correction_refund import attempt_key
+                failed_tests.append(attempt_key(submission))
                 # Add zero-graded rows with error comment so the CSV is still complete
                 matricula = str(
                     submission.get("id") or submission.get("matricula")
@@ -618,6 +631,11 @@ class GradingService:
                 processed += 1
                 job.processed_submissions = processed
                 self.db.commit()
+
+        # Tests that failed got no feedback: their analyses (and a first unit) go back.
+        if failed_tests:
+            from app.services.correction_refund import give_back
+            give_back(self.db, job.id, failed_tests)
 
         # 5. Build and upload CSV — filename: COURSENAME_DATEUTC_JOBID.csv
         course_slug = _slugify(self._get_course_name(course_id))
@@ -705,7 +723,26 @@ class GradingService:
             # Prefer question-level cmid when submission-level is absent
             cmid = submission_cmid or str(q.get("quiz_cmid") or q.get("cmid") or "")
 
-            if not answer:
+            if q.get("skip_reason") == QUESTION_LIMIT and answer:
+                # Beyond the first 10 open answers of the test: a system limitation, the
+                # professor is told (TutoriaApi marks these answers; nothing is spent on them).
+                row = {
+                    "matricula": matricula,
+                    "email": email,
+                    "cmid": cmid,
+                    "slot": slot,
+                    "attemptid": str(q.get("attemptid") or ""),
+                    "comentario": QUESTION_LIMIT_NOTE,
+                    "max_mark": max_mark,
+                    "name": name,
+                    "question_text": question_text,
+                    "answer": answer,
+                }
+                if score_mode:
+                    row.update({"nota": "", "confianca": "",
+                                "revisar": scoring.REVIEW_NOT_GRADED, "justificativa": ""})
+                rows.append(row)
+            elif not answer:
                 # Empty answer — no AI needed
                 row = {
                     "matricula": matricula,
