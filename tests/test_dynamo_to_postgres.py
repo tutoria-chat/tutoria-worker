@@ -72,6 +72,12 @@ def test_refuses_a_database_that_is_not_postgres():
 # --- Postgres (real) ---------------------------------------------------------
 
 PG_URL = os.environ.get("TEST_DATABASE_URL")
+
+
+def ttl_from_today() -> Decimal:
+    """For what the stores read back: they hide expired rows by the real clock, not NOW."""
+    return Decimal(int((datetime.now(timezone.utc) + timedelta(days=30)).timestamp()))
+
 pg = pytest.mark.skipif(not PG_URL, reason="TEST_DATABASE_URL not set")
 
 
@@ -114,8 +120,9 @@ def test_copied_rows_read_back_through_the_postgres_store(pg_engine):
     from app.stores.chat_messages import PostgresChatMessages
     from app.stores.quiz_attempts import PostgresQuizAttempts
 
-    tool.copy_items(pg_engine, "ChatHistory", [chat_item()], apply=True)
-    tool.copy_items(pg_engine, "QuizAttemptAnswers", [quiz_item()], apply=True)
+    ttl = ttl_from_today()
+    tool.copy_items(pg_engine, "ChatHistory", [chat_item(ttl=ttl)], apply=True)
+    tool.copy_items(pg_engine, "QuizAttemptAnswers", [quiz_item(ttl=ttl)], apply=True)
     [chat] = PostgresChatMessages(pg_engine).query("student", 7)
     assert chat["conversationId"] == "conv-1" and chat["question"] == "q" and chat["timestamp"] == 1_763_400_000_000
     [answer] = PostgresQuizAttempts(pg_engine).by_student_since(7, 0, 10)
@@ -134,7 +141,7 @@ def test_long_display_fields_are_trimmed_to_the_column_but_file_names_kept():
 def test_a_533_character_file_name_is_copied_and_saved_whole(pg_engine):
     from app.stores.chat_messages import PostgresChatMessages
 
-    counts = tool.copy_items(pg_engine, "ChatHistory", [chat_item(fileName="a" * 533)], apply=True)
+    counts = tool.copy_items(pg_engine, "ChatHistory", [chat_item(ttl=ttl_from_today(), fileName="a" * 533)], apply=True)
     assert counts["copied"] == 1
     PostgresChatMessages(pg_engine).put({"conversationId": "c2", "timestamp": 1, "messageId": "m",
                                          "fileName": "b" * 533, "hasFile": True})
